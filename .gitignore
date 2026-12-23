@@ -5,6 +5,7 @@ __pycache__/
 build/
 dist/
 /data/
+/runs/
 .env
 .env.*
 !.env.example
