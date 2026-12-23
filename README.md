@@ -2,7 +2,7 @@
 
 한국어 근거(Premise)와 주장(Hypothesis) 사이의 논리적 관계를 판별하는 자연어 추론(NLI) 모델.
 
-**상태:** 모델 아키텍처 구현. 모델 학습과 분류 성능 검증은 후속 단계에서 진행합니다.
+**상태:** 모델 아키텍처와 데이터 파이프라인 구현. 모델 학습과 분류 성능 검증은 후속 단계에서 진행합니다.
 
 ## V1 범위
 
@@ -68,6 +68,40 @@ with torch.no_grad():
 실제 체크포인트 테스트는 최초 실행 시 Hugging Face에서 토크나이저와 약 443MB의 가중치를 받습니다. CUDA 검증은 PyTorch가 인식하는 NVIDIA GPU가 필요하며, CUDA 장치가 없으면 해당 테스트를 건너뜁니다.
 
 ## 데이터 및 학습
+
+### 데이터 준비
+
+공개 KLUE-NLI를 로드하려면 `python -m pip install -e ".[data,test]"`를 실행합니다.
+`load_klue_nli()`는 지정된 리비전의 공식 train·validation 분할을 사용합니다. 같은 라벨이 붙은
+학습 중복은 첫 항목을 보존하고, 제외한 ID를 `dropped_train_ids`로 제공합니다. 라벨 충돌과
+분할 간 근거 겹침은 오류로 보고합니다. 검증 분할의 예제 구성은 유지합니다.
+[KLUE-NLI 데이터 카드와 라이선스](https://huggingface.co/datasets/klue/klue/blob/349481ec73fff722f88e0453ca05c77a447d967c/README.md)
+
+```python
+from torch.utils.data import DataLoader
+
+from citelens_kr.data import NLICollator, find_overlong_examples
+from citelens_kr.klue_nli import load_klue_nli
+from citelens_kr.tokenization import load_tokenizer
+
+corpus = load_klue_nli()
+tokenizer = load_tokenizer()
+overlong = find_overlong_examples(corpus.train + corpus.validation, tokenizer)
+if overlong:
+    raise ValueError(f"입력 길이 초과 예제와 토큰 수: {overlong}")
+
+batches = DataLoader(corpus.train, batch_size=8, collate_fn=NLICollator(tokenizer))
+batch = next(iter(batches))
+```
+
+자체 데이터는 사람이 검수한 UTF-8 JSONL을 `data/`에 둘 수 있습니다. 각 줄에 `id`, `premise`,
+`hypothesis`, `label`, `source`, `license`를 기록합니다. 라벨은 이름 또는 정수 ID를 받습니다.
+같은 문서에서 나온 예제는 동일한 `document_id`를 지정합니다. `load_reviewed_jsonl()`로 읽고
+`find_overlong_examples()`로 입력 길이를 확인합니다. `split_by_group()`으로 분할하면 같은 근거
+또는 문서로 연결된 예제가 함께 배정됩니다. 기본 시드는
+42이며, 검증과 테스트는 각각 그룹의 약 10%를 배정합니다. 분할은 같은 입력과 시드에서 재현됩니다.
+
+### 학습 단계
 
 - Stage 1: KLUE-NLI → Model A (범용 NLI baseline)
 - Stage 2: Model A + 자체 CiteLens-KR Train + KLUE-NLI 일부 → Model B (교육용 NLI 특화)
