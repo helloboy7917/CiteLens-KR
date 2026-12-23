@@ -2,7 +2,7 @@
 
 한국어 근거(Premise)와 주장(Hypothesis) 사이의 논리적 관계를 판별하는 자연어 추론(NLI) 모델.
 
-**상태:** 모델 아키텍처와 데이터 파이프라인 구현. 모델 학습과 분류 성능 검증은 후속 단계에서 진행합니다.
+**상태:** 모델 아키텍처, 데이터 파이프라인, 기준 학습 코드 구현. 전체 학습과 분류 성능 검증은 후속 실행에서 진행합니다.
 
 ## V1 범위
 
@@ -102,6 +102,19 @@ batch = next(iter(batches))
 42이며, 검증과 테스트는 각각 그룹의 약 10%를 배정합니다. 분할은 같은 입력과 시드에서 재현됩니다.
 
 ### 학습 단계
+
+먼저 실제 KLUE-NLI 학습 2건과 검증 6건으로 CPU 스모크 테스트를 실행합니다.
+기본 설정에서 AdamW 업데이트 1회, 인코더와 분류 헤드 가중치 변화,
+모델·토크나이저 저장과 재로드 후 동일한 logits를 확인합니다.
+
+```bash
+python -m citelens_kr.train_baseline --mode smoke --output-dir runs/baseline-smoke
+```
+
+각 실행은 새 출력 폴더에 체크포인트와 `training_report.json`을 저장합니다.
+스모크 테스트의 검증 점수는 적은 표본에서 계산한 동작 확인용 값입니다.
+Model A 전체 학습은 CUDA를 지원하는 PyTorch 환경에서 `--mode full --device cuda`로 실행하고
+`--epochs`로 반복 횟수를 지정합니다. 공식 검증 Macro-F1이 개선될 때 체크포인트를 저장합니다.
 
 - Stage 1: KLUE-NLI → Model A (범용 NLI baseline)
 - Stage 2: Model A + 자체 CiteLens-KR Train + KLUE-NLI 일부 → Model B (교육용 NLI 특화)
