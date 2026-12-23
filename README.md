@@ -2,13 +2,13 @@
 
 한국어 근거(Premise)와 주장(Hypothesis) 사이의 논리적 관계를 판별하는 자연어 추론(NLI) 모델.
 
-**Status:** Planning — 아직 모델 학습 및 성능 검증을 진행하지 않았습니다.
+**상태:** 모델 아키텍처 구현. 모델 학습과 분류 성능 검증은 후속 단계에서 진행합니다.
 
 ## V1 범위
 
 - 기반 모델: `klue/roberta-base` (Encoder-only Transformer)
-- 입력: 단일 짧은 근거와 주장 (초기 합산 최대 256 tokens, 특수 토큰 포함)
-- 출력: entailment(지지), contradiction(모순), neutral(근거 불충분) 및 클래스별 분류 점수
+- 입력: 짧은 근거와 주장 한 쌍. 특수 토큰을 포함해 256토큰을 초과하면 `ValueError`가 발생합니다.
+- 출력: `0=entailment`(지지), `1=neutral`(근거 불충분), `2=contradiction`(모순) 순서의 로짓
 - 구조: AutoTokenizer → [CLS] premise [SEP] hypothesis [SEP] → RoBERTa Encoder → 3-class Classification Head
 - 학습: Full Fine-tuning, Cross Entropy Loss
 - 주어진 근거에 대한 관계만 판정하고 객관적 사실 자체를 검증하지 않음
@@ -24,20 +24,48 @@
 | feature/<task> | 개별 기능 개발 | 최신 develop에서 분기 → develop으로 PR |
 | hotfix/<issue> | 배포 후 긴급 수정 | main에서 분기 → main과 develop에 반영 |
 
-기능 브랜치는 이전 단계 PR을 통합한 최신 develop에서 순차적으로 생성한다. 첫 작업 브랜치는 feature/project-setup이다. hotfix는 실제 긴급 수정이 필요할 때만 생성한다.
+초기 설정, 모델 아키텍처, 데이터 파이프라인, 기준 모델 학습 순으로 진행합니다. 각 기능 브랜치는 이전 단계 PR을 통합한 최신 `develop`에서 분기합니다. hotfix는 실제 긴급 수정이 필요할 때 생성합니다.
 
 ## V1 구현 계획
 
 | 순서 | 브랜치 | 작업 | 완료 기준 |
 | --- | --- | --- | --- |
 | 1 | feature/project-setup | 환경 설정, 의존성, 프로젝트 구조 및 테스트 기반 | 설치 및 GPU/CPU 확인, 기본 테스트 성공 |
-| 2 | feature/dataset-pipeline | KLUE-NLI 확보, 자체 데이터 검수, 라벨 통일, 전처리 및 그룹 단위 split | 데이터 로더 및 중복·누수·라벨 검증 |
-| 3 | feature/model-architecture | 토크나이저, 기반 인코더 및 분류 헤드 | logits [batch, 3], loss/gradient 테스트 |
+| 2 | feature/model-architecture | 토크나이저, 기반 인코더 및 분류 헤드 | 256토큰 입력 경계, logits [batch, 3], CPU·CUDA loss/gradient 검증 |
+| 3 | feature/dataset-pipeline | KLUE-NLI 확보, 자체 데이터 검수, 라벨 통일, 전처리 및 그룹 단위 split | 데이터 로더 및 중복·누수·라벨 검증 |
 | 4 | feature/training-baseline | KLUE-NLI Full Fine-tuning, 체크포인트 및 검증 | Model A 저장·재로드, smoke training |
 | 5 | feature/domain-finetuning | 자체 데이터 및 KLUE-NLI 일부로 추가 Full Fine-tuning | Model B 저장 및 검증 결과 |
 | 6 | feature/evaluation | 고정 테스트셋 A/B 비교, 오류 분석, 속도·처리량 | 재현 가능한 평가 결과 |
 | 7 | feature/inference-demo | 로컬 추론, 분류 점수, 피드백, 선택적 Gradio 데모 | 정상·빈·길이 초과 입력 테스트 |
 | 8 | feature/release-prep | 최종 README, 재현 명령, 모델 카드 및 배포 준비 | 전체 테스트, 라이선스 검토 |
+
+## 모델 사용과 검증
+
+Python 3.11 이상 환경에서 `python -m pip install -e ".[test]"`로 패키지와 테스트 의존성을 설치합니다.
+
+```python
+import torch
+
+from citelens_kr.modeling import load_model
+from citelens_kr.tokenization import encode_pairs, load_tokenizer
+
+tokenizer = load_tokenizer()
+model = load_model().eval()
+inputs = encode_pairs(tokenizer, ["물이 얼었다."], ["물은 고체가 됐다."])
+
+with torch.no_grad():
+    logits = model(**inputs).logits  # [1, 3]
+```
+
+`encode_pairs()`는 근거와 주장을 같은 크기의 배치로 받아 토크나이징합니다. 길이 초과 오류에는 배치 인덱스와 실제 토큰 수가 포함됩니다. 모델에 `torch.long` 타입의 `labels` 텐서 `[batch]`를 함께 전달하면 Cross Entropy 손실도 반환합니다. 분류 헤드는 처음 로드할 때 초기화됩니다.
+
+| 검증 | 명령 |
+| --- | --- |
+| 오프라인 CPU 단위 테스트 | `python -m pytest` |
+| 실제 체크포인트 CPU 검증 | `python -m pytest -m "pretrained and not cuda"` |
+| 실제 체크포인트 CUDA 검증 | `python -m pytest -m "pretrained and cuda"` |
+
+실제 체크포인트 테스트는 최초 실행 시 Hugging Face에서 토크나이저와 약 443MB의 가중치를 받습니다. CUDA 검증은 PyTorch가 인식하는 NVIDIA GPU가 필요하며, CUDA 장치가 없으면 해당 테스트를 건너뜁니다.
 
 ## 데이터 및 학습
 
@@ -50,7 +78,7 @@
 
 ## 4주 일정
 
-1. 환경 설정, 데이터 검수·전처리 및 모델 구성
+1. 환경 설정 → 모델 구성 → 데이터 검수·전처리
 2. 기준 모델(Model A) 학습, 자체 데이터 구축
 3. 도메인 특화(Model B) 학습 및 오류 분석
 4. 비교 평가, 로컬 데모, Hugging Face/GitHub 공개 준비

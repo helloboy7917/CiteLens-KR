@@ -8,10 +8,18 @@ version = "0.1.0"
 description = "Korean natural language inference for premise and hypothesis pairs"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["torch>=2.6,<3"]
+dependencies = ["torch>=2.6,<3", "transformers>=4.57.6,<5"]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not pretrained'"
+markers = [
+    "pretrained: uses the KLUE RoBERTa checkpoint from the Hugging Face cache or Hub",
+    "cuda: requires an NVIDIA GPU available to PyTorch",
+]
